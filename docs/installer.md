@@ -173,7 +173,8 @@ Each run builds `XC3-Setup-<version>-windows.zip` on Windows and `XC3-Setup-<ver
 (`tools/check_release.py`). Downloads are cached from `toolchain/release-dl/`.
 
 For a test build, start the Release workflow on a branch from the Actions tab (or `gh workflow run release.yml --ref
-<branch>`). The packages are the run's artifacts.
+<branch>`). A passing run also makes a draft release `v<VERSION>` of that branch with the packages, their checksums and the
+text of `.github/release-notes.md`; running it again replaces the draft's files. Publish the draft or delete it.
 
 Every push to `master` that changes more than Markdown or `docs/` (a merged pull request) builds, checks and publishes
 a release on its own: `v<VERSION>` when that tag is new, else the next patch number after the highest
