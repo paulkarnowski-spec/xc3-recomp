@@ -162,35 +162,55 @@ static struct {
     unsigned slot, taa_slot, dof_slot, bloom_slot, tm_slot;
     uint32_t dither_frame;
     int dither_on;
-    unsigned dither_ver;
     uint64_t last_ns;
     uint64_t frames;
 } T;
 
 // ---- roles
 
+// The draw path asks for these settings on every draw, and a look-up by name (getenv, then the file's keys, then the
+// table) costs about a microsecond. Each is kept with the settings version it was read at, plus one: the version is 0
+// until the first change. One word holds both, so any thread may ask.
+static int cached_setting(volatile uint64_t *slot, int (*read)(void)) {
+    uint64_t want = (uint64_t)cfg_version() + 1, c = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (c >> 8 == want) return (int)(c & 0xff);
+    int v = read();   // after the version: a change meanwhile is read again at the next call
+    __atomic_store_n(slot, want << 8 | (uint64_t)v, __ATOMIC_RELAXED);
+    return v;
+}
+
+enum { UP_OFF, UP_CMAA2, UP_DLSS, UP_FSR3 };
+static int read_upscaler(void) {
+    const char *u = cfg_value("XC3_UPSCALER");
+    return !strcmp(u, "cmaa2") ? UP_CMAA2 : !strcmp(u, "dlss") ? UP_DLSS : !strcmp(u, "fsr3") ? UP_FSR3 : UP_OFF;
+}
+static int read_cutscene_tup(void) { return cfg_bool("XC3_CUTSCENE_TUP"); }
+static int read_dither(void) { return cfg_bool("XC3_DITHER"); }
+
 // DLSS and DLAA need Streamline from the start (vk_device.c); without it they fall back to FSR 3.
 int vk_tup_mode(void) {
-    const char *u = cfg_value("XC3_UPSCALER");
-    if (!strcmp(u, "cmaa2")) return VK_TUP_CMAA2;
-    int dlss = !strcmp(u, "dlss");
-    if (dlss && vk_sl_ready()) return VK_TUP_DLSS;
-    return dlss || !strcmp(u, "fsr3") ? VK_TUP_FSR3 : VK_TUP_OFF;
+    static volatile uint64_t slot;
+    int u = cached_setting(&slot, read_upscaler);
+    if (u == UP_CMAA2) return VK_TUP_CMAA2;
+    if (u == UP_DLSS && vk_sl_ready()) return VK_TUP_DLSS;
+    return u == UP_OFF ? VK_TUP_OFF : VK_TUP_FSR3;
+}
+
+int vk_tup_cutscene_on(void) {
+    static volatile uint64_t slot;
+    return cached_setting(&slot, read_cutscene_tup);
 }
 
 int vk_tup_dither_on(void) {
-    unsigned v = cfg_version();
-    if (v != T.dither_ver || !T.dither_ver) {
-        T.dither_ver = v ? v : 1;
-        int on = cfg_bool("XC3_DITHER");
-        if (on != T.dither_on) {
-            T.dither_on = on;
-            T.reset = 1;
-            if (!on) T.tm_for_img = VK_NULL_HANDLE;
-            rt_log("vk: anti-banding dithering: %s", on ? "on (FP16 tonemap + output TPDF-IGN)" : "off");
-        }
+    static volatile uint64_t slot;
+    int on = cached_setting(&slot, read_dither);
+    if (on != T.dither_on) {
+        T.dither_on = on;
+        T.reset = 1;
+        if (!on) T.tm_for_img = VK_NULL_HANDLE;
+        rt_log("vk: anti-banding dithering: %s", on ? "on (FP16 tonemap + output TPDF-IGN)" : "off");
     }
-    return T.dither_on;
+    return on;
 }
 
 static const char *mode_name(int m) {

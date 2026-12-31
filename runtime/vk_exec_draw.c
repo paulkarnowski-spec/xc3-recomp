@@ -2330,7 +2330,7 @@ static int tup_draw(VkExec *ex, const GfxShader *vs, const GfxShader *fs, int32_
     //   3. At Tonemap (prog 211 above): tonemap T.out_fp16 -> T.out at output resolution with optional TPDF-IGN dither.
     //   4. At Final Composite (prog 257/261): copy T.out directly into the frame target.
     if (!role && !TU.captured && !TU.cut_failed && vk_tup_mode() != VK_TUP_OFF && vk_tup_mode() != VK_TUP_CMAA2 &&
-        cfg_bool("XC3_CUTSCENE_TUP")) {
+        vk_tup_cutscene_on()) {
         if (!TU.cut_armed && ex->pass_ncolor == 4 && !ex->depth.image && count <= 6 &&
             ex->color[0].image && ex->color[0].img && ex->color[1].image && ex->color[1].img &&
             ex->color[2].image && ex->color[2].img && ex->color[3].image && ex->color[3].img &&

@@ -148,6 +148,7 @@ typedef struct {
 } VkTupTonemap;
 int vk_tup_mode(void);                           // XC3_UPSCALER as a VK_TUP_* mode
 int vk_tup_dither_on(void);                      // XC3_DITHER (anti-banding dithering, live)
+int vk_tup_cutscene_on(void);                    // XC3_CUTSCENE_TUP (the temporal upscaler in cutscenes, live)
 int vk_tup_role(const GfxShader *fs);            // VK_TUP_FIRST..LAST for the game's reconstruction draws
 int vk_tup_record(VkCommandBuffer cb, const VkTupFrame *f);   // outside a pass; 0 = nothing recorded
 int vk_tup_taa_bypass(VkCommandBuffer cb, const VkTupTaaBypass *b);   // outside a pass; 0 = nothing recorded
