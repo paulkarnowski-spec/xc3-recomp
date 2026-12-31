@@ -7,6 +7,18 @@
 >
 > The game is built from your files on your machine, so the result contains the game. It is for your own use. Do not share it.
 
+## This fork
+
+An unofficial fork of [jmars125/xc3-recomp](https://github.com/jmars125/xc3-recomp) 0.2.23. It differs from upstream in these points:
+
+- Improved performance in busy areas: fewer short frame rate drops while new surroundings load, for example when you turn
+  the camera in a town
+- [PR 151](https://github.com/jmars125/xc3-recomp/pull/151) (new graphics settings, FSR 3 and cutscene pacing), without
+  the slowdown it brought to crowded areas with DLSS or FSR 3 on, and
+  [PR 116](https://github.com/jmars125/xc3-recomp/pull/116) (in-engine events at any frame rate)
+- On Windows the game starts without a command window and opens in front, so it can be started from Steam Big Picture
+- Updates skip preparing the shaders again when nothing they depend on changed
+
 ## Status
 
 Playable from New Game through the story, cutscenes and battles on Windows, with sound, text and the menu. 60 fps by

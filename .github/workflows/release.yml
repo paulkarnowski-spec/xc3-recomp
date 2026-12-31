@@ -1,7 +1,7 @@
 # Builds the release packages with no game files and checks them on a second runner. A push to master (a merged pull
-# request) publishes them as a release: v<VERSION>, or when that tag exists the next patch number after the highest
-# v<major>.<minor>.* tag. A version tag makes a draft release, which a person publishes after the local steps in
-# docs/installer.md ("Making a release"). A run started by hand makes a draft release v<VERSION> of the branch it was
+# request) publishes them as a release with the text of .github/release-notes.md: v<VERSION>, or when that tag exists
+# the next patch number after the highest v<major>.<minor>.* tag (a VERSION with a suffix must be changed instead).
+# A version tag makes a draft release, which a person publishes after the local steps in docs/installer.md ("Making a release"). A run started by hand makes a draft release v<VERSION> of the branch it was
 # started on, with the text of .github/release-notes.md. Never run make_release.py --prove here: it reads generated/upd and
 # build/extracted/upd, which are game-derived and stay local.
 name: Release
@@ -43,6 +43,7 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ] &&
              git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            case "$version" in *-*) echo "::error::v$version is already published; change VERSION"; exit 1 ;; esac
             IFS=. read -r major minor _ <<< "$version"
             last=$(git tag -l "v$major.$minor.*" | sed "s/^v$major\.$minor\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
             version="$major.$minor.$((last + 1))"
@@ -171,9 +172,10 @@ jobs:
           --title "XC3 Recomp ${{ needs.version.outputs.version }}"
 
   # Started by hand: a draft release of the chosen branch, which a person publishes (that makes the tag). A second run
-  # replaces the files of the draft; a published release is never changed.
-  draft-branch:
-    if: github.event_name == 'workflow_dispatch'
+  # replaces the files of the draft; a published release is never changed. A push to master does the same and then
+  # publishes the draft.
+  release-branch:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     needs: [version, verify]
     runs-on: ubuntu-24.04
     permissions:
@@ -200,21 +202,4 @@ jobs:
                   gh release edit "v$VERSION" --draft --target "$GITHUB_SHA" --title "$title" --notes-file notes.md ;;
             *) echo "::error::v$VERSION is already published; change VERSION for another release"; exit 1 ;;
           esac
-
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [version, verify]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: >-
-          gh release create "v${{ needs.version.outputs.version }}" dist/* --target "$GITHUB_SHA" --generate-notes
-          --title "XC3 Recomp ${{ needs.version.outputs.version }}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then gh release edit "v$VERSION" --draft=false --latest; fi

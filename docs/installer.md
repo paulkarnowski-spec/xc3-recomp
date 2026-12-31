@@ -178,7 +178,8 @@ text of `.github/release-notes.md`; running it again replaces the draft's files.
 
 Every push to `master` that changes more than Markdown or `docs/` (a merged pull request) builds, checks and publishes
 a release on its own: `v<VERSION>` when that tag is new, else the next patch number after the highest
-`v<major>.<minor>.*` tag. Bump `VERSION` in the pull request for a new minor or major version. These releases skip the
+`v<major>.<minor>.*` tag. A `VERSION` with a suffix (`0.2.23-pr151-pr116`) must be changed for each release. The
+release has the text of `.github/release-notes.md`, and replaces a draft of the same version. Bump `VERSION` in the pull request for a new minor or major version. These releases skip the
 local `--prove` step below.
 
 For a proved release:
