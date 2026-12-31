@@ -215,6 +215,7 @@ def runtime_lib(out, llvm, sysroot):
              '--cpu', level, '--deps', out / 'runtime' / 'deps', '--ninja', out / 'bin' / 'ninja',
              '--gen', mr.RUNTIME_LAYOUT, '--out', lib_build])
         shutil.copy2(lib_build / 'libxc3rt.a', rt / name)
+        shutil.copy2(lib_build / 'libxc3rt.id', rt / 'libxc3rt.id')   # the same for every level
     build = CHECK / 'rtlib'
     for p in sorted((ROOT / 'runtime').rglob('*')):
         if p.suffix in mr.RUNTIME_SUFFIXES and p.is_file():

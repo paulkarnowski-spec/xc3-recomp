@@ -108,14 +108,28 @@ def code_hash(stage, control, code, length, c1):
                           struct.pack('<I', len(c1)) + c1).digest()
 
 
+def game_exe(out):
+    return out / ('xc3.exe' if os.name == 'nt' else 'xc3')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('build', type=Path, help='build directory holding xc3.exe (build\\v121)')
     ap.add_argument('--root', type=Path, help='folder with romfs/ and aoc/ (default build/extracted/upd)')
     ap.add_argument('--list', type=Path, help='a shader_list.tsv of variants to prepare as well')
     ap.add_argument('--no-run', action='store_true', help='write the seed files only')
+    ap.add_argument('--warm', action='store_true',
+                    help='an earlier run prepared this folder from the same inputs: only build its variants into the '
+                         'driver cache again (xc3.exe --warm-shaders); fails when the shader cache lacks one')
     a = ap.parse_args()
     t0 = time.monotonic()
+    if a.warm:
+        out = a.build.resolve()
+        r = subprocess.run([str(game_exe(out)), '--warm-shaders'], cwd=str(out))
+        print(f'xc3.exe --warm-shaders: rc={r.returncode}; total {time.monotonic() - t0:.1f} s')
+        if not r.returncode:
+            pipeline_list.install(out)
+        return r.returncode
     variants, prio = parse_list(a.list.read_text(encoding='utf-8')) if a.list else ([], {})
     shaders, problems = inventory(a.root or ROOT / 'build' / 'extracted' / 'upd')
     if problems['undecoded'] or problems['damaged']:
@@ -173,8 +187,7 @@ def main():
           f'seed written in {time.monotonic() - t0:.1f} s', flush=True)
     if a.no_run:
         return 0
-    exe = out / ('xc3.exe' if os.name == 'nt' else 'xc3')
-    r = subprocess.run([str(exe), '--prepare-shaders'], cwd=str(out))
+    r = subprocess.run([str(game_exe(out)), '--prepare-shaders'], cwd=str(out))
     print(f'xc3.exe --prepare-shaders: rc={r.returncode}; total {time.monotonic() - t0:.1f} s')
     if not r.returncode:
         (out / 'seed-programs.bin').unlink()

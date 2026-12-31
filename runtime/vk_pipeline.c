@@ -2954,8 +2954,9 @@ static void lb_warm_worker(void *arg) {
     }
 }
 
-// Preparation: every variant of <dir>/shader-prepared.bin on every core at normal priority.
-static void lb_warm_prepared(const char *dir) {
+// Preparation: every variant of <dir>/shader-prepared.bin on every core at normal priority. Returns how many of them the
+// shader cache does not hold under this translator and host, -1 without a readable list.
+static long long lb_warm_prepared(const char *dir) {
     char path[PLAT_PATH_MAX * 2 + 32];
     snprintf(path, sizeof path, "%s/shader-prepared.bin", dir);
     uint64_t size = 0;
@@ -2965,7 +2966,7 @@ static void lb_warm_prepared(const char *dir) {
     for (size_t i = 0; LB.e && i < n; i++)
         memcpy(LB.e[i].iid, f + 16 + 36 * i + 4, 32), LB.e[i].stage = f[16 + 36 * i], LB.e[i].prio = f[16 + 36 * i + 1];
     free(f);
-    if (!LB.e) return;
+    if (!LB.e) return -1;
     LB.n = n, LB.idle = 0, LB.t0 = now_ms();
     static const uint32_t no_pr[16], no_fs[4];
     lb_state(no_pr, no_fs);
@@ -2977,7 +2978,9 @@ static void lb_warm_prepared(const char *dir) {
     for (int i = 0; i < k; i++) plat_thread_join(t[i]);
     lb_report("preparation done");
     printf("prepare-shaders: %zu variants built into the driver cache on %d threads in %.0f ms\n", n, k, now_ms() - LB.t0);
+    long long missing = (long long)LB.noshader;
     free(LB.e), LB.e = NULL, LB.n = 0, LB.next = 0, LB.done = 0;
+    return missing;
 }
 
 // xc3.exe --prepare-shaders (tools/prepare_shaders.py): the device sets the translator's host answers (they are in every
@@ -3004,7 +3007,9 @@ int vk_pipeline_prepare_shaders(void) {
 // xc3.exe --warm-shaders: every variant of shader-prepared.bin built into the driver's disk cache again from the shader
 // cache, without translating the seed. The AMD cache is keyed to the exe path (a relink keeps it: 29,587 variants in
 // 1.8 s) and holds a limited amount: preparing another build dir evicted this one's libraries, and a library a draw
-// needed then took 40-220 ms in play instead of 0.2 ms. Seconds when the libraries are still there.
+// needed then took 40-220 ms in play instead of 0.2 ms. Seconds when the libraries are still there. Exit code 2 when the
+// shader cache lacks a variant (another translator, GPU or host option, a removed cache): the installer runs this in
+// place of a preparation whose inputs did not change (tools/prepare_shaders.py --warm) and then prepares after all.
 int vk_pipeline_warm_shaders(void) {
     if (!ensure_init()) {
         fprintf(stderr, "warm-shaders: no Vulkan device\n");
@@ -3021,8 +3026,13 @@ int vk_pipeline_warm_shaders(void) {
         fprintf(stderr, "warm-shaders: no %s (tools/prepare_shaders.py writes it)\n", prp);
         return 1;
     }
-    lb_warm_prepared(dir);
-    return 0;
+    long long missing = lb_warm_prepared(dir);
+    if (missing < 0) {
+        fprintf(stderr, "warm-shaders: cannot read %s\n", prp);
+        return 1;
+    }
+    if (missing) printf("warm-shaders: %lld variants are not in the shader cache\n", missing);
+    return missing ? 2 : 0;
 }
 
 // ---- dynamic state

@@ -713,6 +713,16 @@ def mib(n):
     return f'{n / (1 << 20):,.1f} MiB'
 
 
+def shader_side_id():
+    """SHA-256 of the runtime sources that decide which shader variants a preparation makes and how the shader cache is
+    keyed and laid out. Written beside the runtime library as libxc3rt.id: installer/steps.py Prepare compares it to tell
+    an update that leaves the prepared shaders valid. vk_pipeline.c is not in it: --warm-shaders runs its new code."""
+    h = hashlib.sha256()
+    for name in ('gfx_shader.c', 'gfx.h'):
+        h.update((RUNTIME / name).read_bytes().replace(b'\r\n', b'\n') + b'\0')
+    return h.hexdigest()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--version', default='v121', help='game version (default v121)')
@@ -884,6 +894,7 @@ def main():
               file=sys.stderr)
         sys.exit(code)
     if args.make_runtime_lib:
+        exe.with_suffix('.id').write_text(shader_side_id() + '\n', encoding='ascii')
         print(f'{below_root(exe)}: {mib(exe.stat().st_size)}')
         return
     for dll in dlls:   # dynamic SDL3 (zlib) and its libiconv (LGPL, unmodified DLL), found next to xc3.exe

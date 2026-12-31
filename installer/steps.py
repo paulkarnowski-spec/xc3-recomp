@@ -740,6 +740,7 @@ class Compile(Step):
 # ---- 5. prepare
 
 PREPARE_LINE = re.compile(r'prepare: (\d+) of (\d+) pairs')
+PREPARE_FAILED = re.compile(r'^gfx_shader: prepared .* (\d+) translations failed')
 WARM_START = 'prepare-shaders: '
 
 
@@ -759,7 +760,12 @@ def xlate_identity(exe):
 class Prepare(Step):
     """Puts the shader translator beside xc3.exe, then translates every shader in the player's archives ahead of play
     (tools/prepare_shaders.py). A failure there leaves the game playable, with shaders translated on first use, so it
-    is a warning, and the next run of the installer tries again."""
+    is a warning, and the next run of the installer tries again.
+
+    The step runs after every rebuild of xc3.exe. When nothing that decides the shaders changed since the last complete
+    preparation (inputs), the shaders in the folder are the ones it would make: the run then only has the new exe build
+    them into the driver's cache again, seconds when the driver still has them. That also finds a shader cache that
+    does not fit after all (removed files, another GPU), and everything is prepared again."""
     id = 'prepare'
 
     def key(self, ctx):
@@ -770,6 +776,22 @@ class Prepare(Step):
                            layout.tools / 'pipeline_list.py', layout.tools / 'data' / 'pipeline-keys-xc3-2.2.1.bin.gz',
                            layout.tools / 'pack_shader_cache.py')
 
+    @staticmethod
+    def inputs(ctx):
+        """Fingerprint of what decides the prepared shaders: the game files, the translator, the runtime's side of the
+        shader cache (libxc3rt.id, build_game.py shader_side_id) and the tools with their lists. None when the release
+        does not say what its runtime library was built from: then nothing is known to be unchanged."""
+        layout = ctx.layout
+        runtime_id = layout.runtime_lib.with_suffix('.id')
+        if not runtime_id.is_file():
+            return None
+        return fingerprint('prepare-inputs-1', ctx.keys['extract'], ctx.keys['dlc'], xlate_identity(layout.xlate),
+                           runtime_id, layout.recomp / 'nso.py',
+                           *(layout.tools / n for n in ('prepare_shaders.py', 'ard_shaders.py', 'pipeline_list.py',
+                                                        'pack_shader_cache.py')),
+                           layout.tools / 'data' / 'shader-variants-xc3-2.2.1.bin.gz',
+                           layout.tools / 'data' / 'pipeline-keys-xc3-2.2.1.bin.gz')
+
     def current(self, ctx, record):
         xlate = ctx.dest / XLATE
         return xlate.is_file() and file_sha256(xlate) == record.get('xlate_sha256') and \
@@ -779,6 +801,11 @@ class Prepare(Step):
         layout, dest, rep = ctx.layout, ctx.dest, ctx.reporter
         rep.progress('prepare', 'translator', force=True)
         xlate = dest / XLATE
+        inputs, record = self.inputs(ctx), ctx.record('prepare') or {}
+        reuse = inputs is not None and record.get('inputs') == inputs and self.id not in ctx.forced and \
+            self.current(ctx, record)
+        if record.pop('inputs', None):   # a run cancelled from here on leaves no half-made cache to reuse
+            ctx.save()
         # Another translator identity: its cache keys differ, the old entries only take space. The identity, not the
         # exe's bytes: each release builds the translator again and NativeAOT output differs from build to build, so
         # comparing the exe wiped a cache every new exe would still hit (issue 30: a full re-translation per update).
@@ -791,18 +818,30 @@ class Prepare(Step):
         else:
             remove(xlate.with_suffix('.id'))
 
+        failed = []   # the count of the last line that gives one
+
         def parse(line):
+            if m := PREPARE_FAILED.search(line):
+                failed.append(int(m.group(1)))
             m = PREPARE_LINE.search(line)
             if m:
                 rep.progress('prepare', 'shaders', int(m.group(1)), int(m.group(2)), 'shaders')
             elif 'prepared' in line and line.startswith('gfx_shader:'):
                 rep.progress('prepare', 'pipelines', force=True)
 
+        if reuse:
+            rep.progress('prepare', 'pipelines', force=True)
+            code, log = run_tool(ctx, 'prepare', layout.tools / 'prepare_shaders.py', [dest, '--warm'])
+            if not code:
+                rep.log('prepare: nothing that decides the shaders changed; kept them')
+                return {**record, 'xlate_sha256': file_sha256(xlate), 'inputs': inputs}
+            rep.log(f'prepare: the kept shaders do not fit (exit code {code}); preparing all of them')
         rep.progress('prepare', 'scan', force=True)
         code, log = run_tool(ctx, 'prepare', layout.tools / 'prepare_shaders.py', [dest, '--root', dest], parse)
         if code:
             rep.warning('warn.shaders_not_prepared', log=str(log))
             remove(dest / 'shader-prepared.bin')
+            inputs = None
         else:
             # One shader-cache.pack instead of four files per shader (about 200,000): xc3.exe reads the pack first and
             # the loose files after it, so a failure here only costs boot time (TotK Recomp 00da267).
@@ -810,7 +849,13 @@ class Prepare(Step):
             code, log = run_tool(ctx, 'prepare', layout.tools / 'pack_shader_cache.py', [dest / 'shader-cache'])
             if code:
                 rep.warning('warn.shader_pack_failed', code=code, log=str(log))
-        return {'xlate_sha256': file_sha256(xlate)}
+                inputs = None   # the next update packs again
+        # Failed translations are tried again by the next update, unless the run before failed as many: those shaders
+        # do not translate, while a translator that was stopped or ran out of memory does better the next time.
+        if not failed or failed[-1] not in (0, record.get('untranslated')):
+            inputs = None
+        return {'xlate_sha256': file_sha256(xlate), **({'untranslated': failed[-1]} if failed else {}),
+                **({'inputs': inputs} if inputs else {})}
 
 
 # ---- 6. clean up

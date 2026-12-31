@@ -11,10 +11,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from installer import ini, runner, state  # noqa: E402
+from installer import ini, runner, state, steps  # noqa: E402
 from installer.events import Reporter  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 
@@ -258,6 +259,114 @@ class EventsTest(unittest.TestCase):
             used |= set(re.findall(r"warning\('([a-z_.]+)'", path.read_text()))
             used |= {f'phase.{s}.{p}' for s, p in re.findall(r"progress\('(\w+)', '(\w+)'[,)]", path.read_text())}
         self.assertEqual(sorted(i for i in used if i not in catalog), [])
+
+
+class PrepareTest(unittest.TestCase):
+    """steps.Prepare: when an update keeps the prepared shaders. The tools are replaced by a recorder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.release, self.dest = base / 'release', base / 'dest'
+        for d in (self.release / 'bin', self.release / 'runtime', self.release / 'tools', self.release / 'recomp', self.dest):
+            d.mkdir(parents=True)
+        self.layout = SimpleNamespace(
+            release='1', xlate=self.release / 'bin' / steps.XLATE, tools=self.release / 'tools',
+            recomp=self.release / 'recomp', runtime_lib=self.release / 'runtime' / 'libxc3rt.a')
+        self.runtime_id = self.release / 'runtime' / 'libxc3rt.id'
+        self.runtime_id.write_text('a')
+        self.translator('1' * 64, 'exe 1')
+        self.state, self.codes = state.empty('1'), {}
+        self.extract, self.dlc, self.failed = 'extract', 'dlc', 0
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.assertIn('inputs', self.state['steps']['prepare'])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def translator(self, identity, content):
+        self.layout.xlate.write_text(content)
+        self.layout.xlate.with_suffix('.id').write_text(identity)
+
+    def run_step(self, forced=(), cancel=None):
+        ran = []
+
+        def tool(ctx, step, script, args, parse=None, cwd=None):
+            name = 'pack' if script.name == 'pack_shader_cache.py' else 'warm' if '--warm' in args else 'full'
+            ran.append(name)
+            if name == cancel:
+                raise KeyboardInterrupt
+            code = self.codes.get(name, 0)
+            if name == 'full' and not code:
+                parse(f'gfx_shader: prepared 9 shader variants (vertex 9) from 9 seed records, {self.failed} translations '
+                      'failed, in 5 ms; wrote x')
+                (self.dest / 'shader-cache').mkdir(exist_ok=True)
+                (self.dest / 'shader-prepared.bin').write_text('x')
+            return code, Path('log')
+
+        ctx = runner.Context(self.layout, self.dest, self.dest / 'temp', Reporter(io.StringIO()), None, self.state)
+        ctx.keys = {'extract': self.extract, 'dlc': self.dlc}
+        ctx.forced = set(forced)
+        with mock.patch.object(steps, 'run_tool', tool):
+            try:
+                self.state['steps']['prepare'] = steps.Prepare().run(ctx)
+            except KeyboardInterrupt:
+                self.state = state.load(self.dest)
+        return ran
+
+    def test_unchanged_inputs_only_warm_the_driver_cache(self):
+        self.assertEqual(self.run_step(), ['warm'])
+        self.translator('1' * 64, 'exe 2')   # each release builds other bytes from the same sources
+        self.assertEqual(self.run_step(), ['warm'])
+        self.assertEqual((self.dest / steps.XLATE).read_text(), 'exe 2')
+        self.assertEqual(self.run_step(), ['warm'])
+
+    def test_each_changed_input_prepares_again(self):
+        changes = [lambda: self.runtime_id.write_text('b'), lambda: self.translator('2' * 64, 'exe 1'),
+                   lambda: setattr(self, 'extract', 'other'), lambda: setattr(self, 'dlc', 'other'),
+                   lambda: (self.release / 'tools' / 'ard_shaders.py').write_text('new')]
+        for change in changes:
+            change()
+            self.assertEqual(self.run_step(), ['full', 'pack'])
+            self.assertEqual(self.run_step(), ['warm'])
+
+    def test_unknown_or_unusable_state_prepares_again(self):
+        del self.state['steps']['prepare']['inputs']   # an install of an earlier release
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.assertEqual(self.run_step(forced=['prepare']), ['full', 'pack'])
+        (self.dest / 'shader-prepared.bin').unlink()
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.runtime_id.unlink()
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+
+    def test_failed_translations_are_tried_again_until_the_count_repeats(self):
+        self.runtime_id.write_text('b')
+        self.failed = 7
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.failed = 2
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.assertEqual(self.run_step(), ['full', 'pack'])
+        self.assertEqual(self.run_step(), ['warm'])
+        self.assertEqual(self.run_step(), ['warm'])
+        self.assertEqual(self.state['steps']['prepare']['untranslated'], 2)
+
+    def test_failed_warming_falls_back(self):
+        self.codes = {'warm': 2}
+        self.assertEqual(self.run_step(), ['warm', 'full', 'pack'])
+
+    def test_failed_or_cancelled_preparation_is_not_reused(self):
+        for step in ('full', 'pack'):
+            self.runtime_id.write_text('b ' + step)
+            self.codes = {step: 1}
+            self.run_step()
+            self.codes = {}
+            self.assertEqual(self.run_step(), ['full', 'pack'])
+        before = self.runtime_id.read_text()
+        self.runtime_id.write_text('c')
+        self.run_step(cancel='full')
+        self.runtime_id.write_text(before)   # back to the release that had finished
+        self.assertEqual(self.run_step(), ['full', 'pack'])
 
 
 if __name__ == '__main__':

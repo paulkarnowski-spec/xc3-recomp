@@ -41,6 +41,15 @@ release that changes nothing game-derived skips the rebuild. Re-preparing keeps 
 (`xc3_xlate.id`, a hash of its sources) is unchanged and translates only the shaders missing from it; each release
 builds the translator again with other bytes, so the bytes do not decide (`steps.xlate_identity`).
 
+When nothing that decides the shaders changed since the last complete preparation (the game files and add-on content,
+the translator identity, `runtime/libxc3rt.id`, the preparation tools and their lists; `Prepare.inputs`), the update
+skips the scan, the translation and the packing. It only runs `xc3.exe --warm-shaders`, which builds the prepared shaders
+into the GPU driver's disk cache again: seconds when the driver still has them, longer after a driver update. It fails when
+the shader cache lacks one of them (removed files, another GPU), and the setup then prepares everything. A preparation with
+failed translations is repeated by the next update until the same number fails twice (`untranslated`). `libxc3rt.id` is a hash
+of `gfx_shader.c` and `gfx.h`, written with the runtime library (`build_game.py shader_side_id`). An install
+made before `inputs` was recorded prepares fully once.
+
 ## Setup steps
 
 1. **Check** before writing anything: the files open with the keys, the update is 2.2.1 (by hash, as

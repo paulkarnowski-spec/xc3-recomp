@@ -415,6 +415,7 @@ def runtime_lib(out, llvm):
              '--deps', out / 'runtime' / 'deps', '--ninja', out / 'bin' / 'ninja.exe', '--gen', RUNTIME_LAYOUT,
              '--out', build], env=clean_env(llvm / 'bin', out / 'bin'))
         shutil.copy2(build / 'libxc3rt.a', rt / name)
+        shutil.copy2(build / 'libxc3rt.id', rt / 'libxc3rt.id')   # the same for every level
     for p in sorted((ROOT / 'runtime').rglob('*')):
         if p.suffix in RUNTIME_SUFFIXES and p.is_file():
             (rt / p.relative_to(ROOT / 'runtime')).parent.mkdir(parents=True, exist_ok=True)
