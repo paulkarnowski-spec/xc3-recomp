@@ -6,6 +6,7 @@ Run: python tests/installer_test.py
 import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -319,6 +320,18 @@ class PrepareTest(unittest.TestCase):
         self.translator('1' * 64, 'exe 2')   # each release builds other bytes from the same sources
         self.assertEqual(self.run_step(), ['warm'])
         self.assertEqual((self.dest / steps.XLATE).read_text(), 'exe 2')
+        self.assertEqual(self.run_step(), ['warm'])
+
+    def test_prepare_script_that_only_reports_differently_keeps_the_shaders(self):
+        tools = Path(steps.__file__).resolve().parent.parent / 'tools'
+        new, old = next(iter(steps.SAME_PREPARATION.items()))
+        self.assertEqual(steps.file_sha256(tools / 'prepare_shaders.py'), new)
+        script = self.release / 'tools' / 'prepare_shaders.py'
+        real = steps.file_sha256
+        script.write_text('old')
+        with mock.patch.object(steps, 'file_sha256', lambda p: old if p == script else real(p)):
+            self.assertEqual(self.run_step(), ['full', 'pack'])   # what the install of the earlier version recorded
+        shutil.copy(tools / 'prepare_shaders.py', script)
         self.assertEqual(self.run_step(), ['warm'])
 
     def test_each_changed_input_prepares_again(self):

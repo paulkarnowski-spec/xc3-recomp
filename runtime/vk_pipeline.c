@@ -2651,7 +2651,7 @@ static struct {
     uint8_t clamp, poly, minus_w, samples;             // library state (GKey fields)
     double t0, ms[3];                                  // ms: build time per kind (vertex, fragment, compute)
     uint64_t built[3], have[3], fail[3], warmed[3], noshader, done, cs_draw;   // warmed: driver cache only
-    double warm_ms[3];
+    double warm_ms[3], said;   // said: when the preparation last printed its progress
     volatile int32_t kept;                                // libraries entered in libs[] so far
     int32_t keep_n;
     int idle;                                          // build at PLAT_PRIO_IDLE (boot), normal (preparation)
@@ -2949,6 +2949,11 @@ static void lb_warm_worker(void *arg) {
         if (owned) gfx_shader_release_private(sh);
         plat_mutex_lock(&LB.stat);
         uint64_t d = ++LB.done;
+        double now = now_ms();
+        if (now - LB.said >= 1000 || d == LB.n) {   // the setup shows it (installer/steps.py WARM_LINE)
+            LB.said = now;
+            printf("prepare-shaders: built %llu of %zu shaders\n", (unsigned long long)d, LB.n);
+        }
         plat_mutex_unlock(&LB.stat);
         if (d % 4000 == 0) lb_report("preparation progress");
     }
@@ -2967,7 +2972,7 @@ static long long lb_warm_prepared(const char *dir) {
         memcpy(LB.e[i].iid, f + 16 + 36 * i + 4, 32), LB.e[i].stage = f[16 + 36 * i], LB.e[i].prio = f[16 + 36 * i + 1];
     free(f);
     if (!LB.e) return -1;
-    LB.n = n, LB.idle = 0, LB.t0 = now_ms();
+    LB.n = n, LB.idle = 0, LB.t0 = LB.said = now_ms();
     static const uint32_t no_pr[16], no_fs[4];
     lb_state(no_pr, no_fs);
     int cpus = (int)plat_cpu_count(), k = 0;

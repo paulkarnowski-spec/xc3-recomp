@@ -72,6 +72,8 @@ def fingerprint(*parts):
                 h.update(p.name.encode() + b'\0' + bytes.fromhex(file_sha256(p)))
             else:
                 h.update(b'missing\0' + p.name.encode())
+        elif isinstance(p, tuple):   # a file's name and the hash to count it with
+            h.update(p[0].encode() + b'\0' + bytes.fromhex(p[1]))
         else:
             h.update(str(p).encode())
         h.update(b'\1')
@@ -741,7 +743,12 @@ class Compile(Step):
 
 PREPARE_LINE = re.compile(r'prepare: (\d+) of (\d+) pairs')
 PREPARE_FAILED = re.compile(r'^gfx_shader: prepared .* (\d+) translations failed')
-WARM_START = 'prepare-shaders: '
+WARM_LINE = re.compile(r'^prepare-shaders: built (\d+) of (\d+) shaders')
+# Versions of prepare_shaders.py that prepare the same shaders as an earlier one: an update from that one keeps them.
+SAME_PREPARATION = {
+    '51db2a2fa396abe0572ed25ff81f7838f28eb33d4331039c621ce835f28fc589':   # passes xc3.exe's output on
+        '9b5c7b6b2c57945b47f1a87b54cb47a5a3e8b33073ff413639ebe5bf67ce75ad',
+}
 
 
 def xlate_identity(exe):
@@ -785,10 +792,12 @@ class Prepare(Step):
         runtime_id = layout.runtime_lib.with_suffix('.id')
         if not runtime_id.is_file():
             return None
+        script = layout.tools / 'prepare_shaders.py'
+        sha = file_sha256(script) if script.is_file() else None
         return fingerprint('prepare-inputs-1', ctx.keys['extract'], ctx.keys['dlc'], xlate_identity(layout.xlate),
                            runtime_id, layout.recomp / 'nso.py',
-                           *(layout.tools / n for n in ('prepare_shaders.py', 'ard_shaders.py', 'pipeline_list.py',
-                                                        'pack_shader_cache.py')),
+                           (script.name, SAME_PREPARATION[sha]) if sha in SAME_PREPARATION else script,
+                           *(layout.tools / n for n in ('ard_shaders.py', 'pipeline_list.py', 'pack_shader_cache.py')),
                            layout.tools / 'data' / 'shader-variants-xc3-2.2.1.bin.gz',
                            layout.tools / 'data' / 'pipeline-keys-xc3-2.2.1.bin.gz')
 
@@ -824,14 +833,16 @@ class Prepare(Step):
             if m := PREPARE_FAILED.search(line):
                 failed.append(int(m.group(1)))
             m = PREPARE_LINE.search(line)
-            if m:
+            if w := WARM_LINE.search(line):
+                rep.progress('prepare', 'pipelines', int(w.group(1)), int(w.group(2)), 'shaders')
+            elif m:
                 rep.progress('prepare', 'shaders', int(m.group(1)), int(m.group(2)), 'shaders')
             elif 'prepared' in line and line.startswith('gfx_shader:'):
                 rep.progress('prepare', 'pipelines', force=True)
 
         if reuse:
             rep.progress('prepare', 'pipelines', force=True)
-            code, log = run_tool(ctx, 'prepare', layout.tools / 'prepare_shaders.py', [dest, '--warm'])
+            code, log = run_tool(ctx, 'prepare', layout.tools / 'prepare_shaders.py', [dest, '--warm'], parse)
             if not code:
                 rep.log('prepare: nothing that decides the shaders changed; kept them')
                 return {**record, 'xlate_sha256': file_sha256(xlate), 'inputs': inputs}

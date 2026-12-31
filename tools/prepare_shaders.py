@@ -112,6 +112,13 @@ def game_exe(out):
     return out / ('xc3.exe' if os.name == 'nt' else 'xc3')
 
 
+def run_game(out, mode):
+    """The output is passed on by name: xc3.exe is a program without a console, which Windows gives its parent's output
+    only then (the setup reads the progress from it)."""
+    sys.stdout.flush()
+    return subprocess.run([str(game_exe(out)), mode], cwd=str(out), stdout=sys.stdout, stderr=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('build', type=Path, help='build directory holding xc3.exe (build\\v121)')
@@ -125,7 +132,7 @@ def main():
     t0 = time.monotonic()
     if a.warm:
         out = a.build.resolve()
-        r = subprocess.run([str(game_exe(out)), '--warm-shaders'], cwd=str(out))
+        r = run_game(out, '--warm-shaders')
         print(f'xc3.exe --warm-shaders: rc={r.returncode}; total {time.monotonic() - t0:.1f} s')
         if not r.returncode:
             pipeline_list.install(out)
@@ -187,7 +194,7 @@ def main():
           f'seed written in {time.monotonic() - t0:.1f} s', flush=True)
     if a.no_run:
         return 0
-    r = subprocess.run([str(game_exe(out)), '--prepare-shaders'], cwd=str(out))
+    r = run_game(out, '--prepare-shaders')
     print(f'xc3.exe --prepare-shaders: rc={r.returncode}; total {time.monotonic() - t0:.1f} s')
     if not r.returncode:
         (out / 'seed-programs.bin').unlink()
