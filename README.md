@@ -11,8 +11,9 @@
 
 An unofficial fork of [jmars125/xc3-recomp](https://github.com/jmars125/xc3-recomp) 0.2.23. It differs from upstream in these points:
 
-- Improved performance in busy areas: fewer short frame rate drops while new surroundings load, for example when you turn
-  the camera in a town
+- Improved performance in busy areas: they ran noticeably better than in the upstream release in play testing on Windows
+  with DLSS (an impression, not a measured comparison). One known reason: fewer short frame rate drops while new
+  surroundings load, for example when you turn the camera in a town
 - [PR 151](https://github.com/jmars125/xc3-recomp/pull/151) (new graphics settings, FSR 3 and cutscene pacing), without
   the slowdown it brought to crowded areas with DLSS or FSR 3 on, and
   [PR 116](https://github.com/jmars125/xc3-recomp/pull/116) (in-engine events at any frame rate)
