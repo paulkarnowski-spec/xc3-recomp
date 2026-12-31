@@ -201,6 +201,9 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr));
 // Starts this program again with the same arguments and ends this process with the new one's exit code (Windows), or
 // replaces this process with it (Linux). Environment changes made before the call are passed on.
 _Noreturn void plat_reexec(void);
+// Windows: joins the console of the program that started this one, if it has one, and prints there unless the output is
+// redirected; never opens a console. First thing in main. Linux: nothing to do.
+void plat_console_attach(void);
 
 // A crash in this executable's own code (an access violation, an illegal instruction, a division by zero, a stack
 // overflow) goes to fn, which reports it and must end the process. Faults in other modules (drivers) are left to the

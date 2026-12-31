@@ -630,6 +630,7 @@ static void portable_paths(RtConfig *c) {
 }
 
 int main(int argc, char **argv) {
+    plat_console_attach();   // before any output; allocates nothing that could take the guest's addresses
     mem_init();   // first: claim the guest address space before anything else can land there; reads xc3.ini
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);

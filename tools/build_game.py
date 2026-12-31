@@ -104,7 +104,9 @@ def set_cpu_level(level):
     for flags in (GEN_FLAGS, RT_FLAGS):
         flags[next(i for i, f in enumerate(flags) if f.startswith('-march='))] = f'-march=x86-64-{level}'
 if WIN:
-    LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '"-Wl,--Map=$builddir/xc3.map"']   # the map feeds tools/prof_report.py
+    # subsystem windows: no command window at the start (runtime/platform/win32.c plat_console_attach)
+    LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--subsystem,windows', '-Wl,--stack,16777216',
+                  '"-Wl,--Map=$builddir/xc3.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:

@@ -577,18 +577,44 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     AddVectoredExceptionHandler(0, crash_veh);
 }
 
+static HANDLE redirected(DWORD which) {   // a file or pipe the caller gave us, else NULL
+    HANDLE h = GetStdHandle(which);
+    if (!h || h == INVALID_HANDLE_VALUE) return NULL;
+    DWORD type = GetFileType(h);
+    return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE ? h : NULL;
+}
+
+// xc3.exe is linked for the Windows subsystem, so starting the game opens no command window. Run from a terminal, or by
+// the setup in its hidden console, it joins that console: output shows there and the setup's Ctrl+Break arrives.
+void plat_console_attach(void) {
+    int o = redirected(STD_OUTPUT_HANDLE) != NULL, e = redirected(STD_ERROR_HANDLE) != NULL;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    if (!o) freopen("CONOUT$", "w", stdout);
+    if (!e) freopen("CONOUT$", "w", stderr);
+}
+
 // A fresh process gets a fresh layout: Windows places DLLs, heaps and thread stacks at random addresses. The parent
 // waits and exits with the child's code.
 void plat_reexec(void) {
     fflush(stdout);
     fflush(stderr);
     STARTUPINFOW si = {.cb = sizeof si};
+    // Windows hands a program without a console its parent's output only when told to. Console handles are left out:
+    // the child attaches to the console itself (plat_console_attach).
+    HANDLE o = redirected(STD_OUTPUT_HANDLE), e = redirected(STD_ERROR_HANDLE);
+    if (o || e) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = redirected(STD_INPUT_HANDLE);
+        si.hStdOutput = o;
+        si.hStdError = e;
+    }
     PROCESS_INFORMATION pi;
     wchar_t *cmd = _wcsdup(GetCommandLineW());   // CreateProcessW may write its command line
     if (!cmd || !CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         fprintf(stderr, "FATAL: re-running the process failed (error %lu)\n", GetLastError());
         ExitProcess(70);
     }
+    AllowSetForegroundWindow(pi.dwProcessId);   // the right to come to the front was given to this process
     CloseHandle(pi.hThread);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 70;

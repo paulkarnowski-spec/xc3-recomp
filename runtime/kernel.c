@@ -98,6 +98,7 @@ struct RtThread {
     uint64_t lw_ns, lw_n, lw_max, lg_ns, lg_n, lg_max, sl_n, sl_req, sl_act;   // those latencies; SleepThread asked/took
     uint64_t sp_n, sp_ho, sp_site;   // spin wait passes and core handoffs, the last loop head (the thread writes them)
     RtThread *target;          // as a core waiter: the owner core_kick asked to give its core up for it (holding G)
+    int lent;   // in a long host call of an SVC: a better waiter takes the core itself (kern_core_lend; holding G)
     // XC3_ASYNC_PREEMPT (holding G)
     PlatIntr *hthr;            // the host thread, for plat_intr_stop / resume; open while it may own a core
     uint64_t ap_rip;           // the interrupted host rip kern_ap_stub returns to
@@ -331,7 +332,10 @@ static int core_allowed(const RtThread *t, int c) { return (int)((t->mask >> c) 
 // XC3_ASYNC_PREEMPT=0 keeps the old scheduling exactly: raw priorities, no interruption, no disable_count; =2 keeps
 // inheritance and the preemption disable without interrupting owners.
 #define AP_FIRST_NS 250000ull   // the waiter spins this long before the first interruption (most waits end sooner)
-#define AP_GAP_NS 1000000ull    // and interrupts the same owner at most this often
+// An owner is interrupted at most this often. No longer than AP_FIRST_NS: a waiter refused by the gap sleeps in whole
+// milliseconds, and with a gap of 1 ms the game's job worker, which shares its core with four streaming threads, waited
+// 2 to 3 ms again and again while the camera moved through a town. The owner still runs AP_FIRST_NS each time.
+#define AP_GAP_NS AP_FIRST_NS
 static int g_ap = -1, g_ap_int;   // g_ap_int: interrupt owners (XC3_ASYNC_PREEMPT=2: inheritance and disable only)
 static int g_ap_log;              // redirects logged so far (AP_LOG_N)
 #define AP_LOG_N 40
@@ -954,6 +958,16 @@ static uint32_t core_next_wait_ms(const RtThread *t, uint64_t now) {
     return ms > 100 ? 100 : (uint32_t)ms;
 }
 
+// The core of t's preemption target, when that thread lent it: the target runs no game code until it has a core again,
+// so the waiter puts the core back for it, and the best waiter (t, or a better one) gets it. 1 when it was put back.
+static int core_claim_lent(RtThread *t) {
+    RtThread *o = t->target;
+    if (t->cur_core >= 0 || !o || !o->lent || o->cur_core < 0) return 0;
+    core_put(o);
+    acct(o, S_HOST);
+    return 1;
+}
+
 static void core_take(RtThread *t) {
     if (t->cur_core >= 0) return;
     if (!cores_enabled()) {
@@ -985,6 +999,7 @@ static void core_take(RtThread *t) {
     }
     core_kick();
     if (g_diag > 0) t->dg_cls = dg_class0(t);
+    core_claim_lent(t);
     if (g_ap_int && t->target && t->cur_core < 0) {   // most waits end within microseconds: spin before interrupting
         uint64_t end = kern_now_ns() + AP_FIRST_NS;
         unlock();
@@ -995,6 +1010,7 @@ static void core_take(RtThread *t) {
     int sampled = 0;
     while (t->cur_core < 0) {
         if (g_ap > 0 && (!t->target || t->target->cur_core < 0 || !t->target->preempt)) core_kick();
+        if (core_claim_lent(t)) continue;
         uint32_t ms = 0;   // 0: until signalled
         if (g_ap_int && ap_try(t) != AP_NONE) ms = 1;   // the owner keeps its core: again in a millisecond
         else ms = core_next_wait_ms(t, kern_now_ns());
@@ -1057,6 +1073,34 @@ void kern_core_back(int *away) {
     core_take(t);
     unlock();
     *away = 0;
+}
+
+// For host work of an SVC that waits for no other guest thread but takes long (memory.c mapping). The thread keeps its
+// core unless a better one wants it, which then need not wait for the work to end: Horizon preempts a thread in an SVC
+// too. kern_core_away would hand the core to threads of the same priority as well, and this one would queue behind them.
+void kern_core_lend(void) {
+    RtThread *t = tcur;
+    if (!t || t->cur_core < 0) return;
+    lock();
+    if (!ap_disabled(t)) {   // a thread with preemption disabled holds a spin lock
+        t->lent = 1;
+        if (core_better_waiter(t, t->cur_core)) {
+            core_put(t);
+            acct(t, S_HOST);
+        }
+    }
+    unlock();
+}
+
+void kern_core_reclaim(void) {
+    RtThread *t = tcur;
+    if (!t) return;
+    lock();
+    if (t->lent) {
+        t->lent = 0;
+        core_take(t);   // returns at once when nobody took the core
+    }
+    unlock();
 }
 
 // ---- spin waits (recomp/patches.py `spin` lines, found by tools/spin_waits.py)

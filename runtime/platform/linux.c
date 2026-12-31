@@ -958,6 +958,8 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     fault_install();
 }
 
+void plat_console_attach(void) {}
+
 void plat_reexec(void) {
     static char args[16384];
     char *argv[256];
