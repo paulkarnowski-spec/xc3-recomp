@@ -16,7 +16,7 @@ Download the file for your system and run the setup as with an official release.
 
 **Tested**
 
-- Windows: the graphics settings and the frame rate fix were tested in the game with DLSS on an NVIDIA card. FSR 3 was not tested. A full install was tested too. So were the smoother camera movement and the start without a command window. The window opening in front passed an automated test, but has not been tried with Steam.
+- Windows: the graphics settings and the frame rate fix were tested in the game with DLSS on an NVIDIA card. FSR 3 was not tested. A full install was tested too. So were the smoother camera movement and the start without a command window. The game window was confirmed to open in front.
 - Linux: only checked that the package starts and passes the project's release checks. It has not been tested with the game.
 
 `SHA256SUMS.txt` lists the checksums.

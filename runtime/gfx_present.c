@@ -324,7 +324,18 @@ static void free_capture(void) {
 }
 
 // Returns 1 with a usable swapchain, 0 when the window has no area (minimised). Called with g_pl held.
+// The window counts as unchanged from before its size is read: a resize while the swapchain is made marks it dirty again.
+// Cleared at the end, that mark was lost when the window went fullscreen during the first one, and the game stayed at
+// the size of the window before (3840x2097 on a 3840x2160 monitor), stretched.
+static int make_swapchain(void);
 static int create_swapchain(void) {
+    plat_xchg32(&g_dirty, 0);
+    if (make_swapchain()) return 1;
+    plat_xchg32(&g_dirty, 1);
+    return 0;
+}
+
+static int make_swapchain(void) {
     flip_locked();   // the acquired image goes out before its swapchain is replaced
     VkCtx *c = vk_ctx();
     VkSurfaceCapabilitiesKHR caps;
@@ -418,7 +429,10 @@ static int create_swapchain(void) {
     }
     free_capture();
     vk_queue_unlock();
-    plat_xchg32(&g_dirty, 0);
+    static VkExtent2D logged;   // the size last logged
+    if (logged.width != ext.width || logged.height != ext.height)
+        rt_log("gfx: swapchain %ux%u, window %dx%d", ext.width, ext.height, cw, ch);
+    logged = ext;
     return 1;
 }
 
