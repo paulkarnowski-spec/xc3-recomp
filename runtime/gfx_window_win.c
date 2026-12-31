@@ -175,6 +175,41 @@ int gfx_window_monitor_size(int *w, int *h) {
     return 1;
 }
 
+// ---- to the front at the start (window thread)
+// Windows may refuse SetForegroundWindow to a program that did not start from the window in front, or lose the right to
+// it when input comes in between; the launcher may also take the front back while it hides itself. So it is tried until
+// the window was active once, for 5 s. A refused try goes through the input queue of the window in front, which has the
+// right. After the last one the taskbar button flashes.
+#define FRONT_TIMER 1
+#define FRONT_MS 250
+#define FRONT_TRIES 20
+static int g_front_tries;   // left; 0: done
+
+static void front_done(HWND h) {
+    if (!g_front_tries) return;
+    rt_log("gfx: window in front at try %d", FRONT_TRIES - g_front_tries + 1);
+    g_front_tries = 0;
+    KillTimer(h, FRONT_TIMER);
+}
+
+static void front_try(HWND h) {
+    if (!g_front_tries) return;
+    HWND f = GetForegroundWindow();
+    if (f != h && !SetForegroundWindow(h) && f && !IsHungAppWindow(f)) {
+        DWORD me = GetCurrentThreadId(), other = GetWindowThreadProcessId(f, NULL);
+        if (other && other != me && AttachThreadInput(me, other, TRUE)) {
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+            AttachThreadInput(me, other, FALSE);
+        }
+    }
+    if (!g_front_tries || --g_front_tries) return;   // the activation arrived meanwhile (front_done), or tries are left
+    KillTimer(h, FRONT_TIMER);
+    rt_log("gfx: Windows keeps the window behind; its taskbar button flashes");
+    FLASHWINFO fw = {.cbSize = sizeof fw, .hwnd = h, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG};
+    FlashWindowEx(&fw);
+}
+
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     LRESULT input_res;
     if (input_window_msg(h, m, w, l, &input_res)) return input_res;
@@ -210,8 +245,13 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DISPLAYCHANGE:
         refresh_rate_update(h, 1);
         break;
+    case WM_TIMER:
+        if (w != FRONT_TIMER) break;
+        front_try(h);
+        return 0;
     case WM_ACTIVATEAPP: {
         int in = w != 0;
+        if (in) front_done(h);   // from here on the player decides what is in front
         gfx_window_focus_changed(in);
         if (in && g_fs_pending) {
             g_fs_pending = 0;
@@ -248,11 +288,11 @@ static void window_main(void *arg) {
     cfg_window_size(&cw, &ch);
     RECT r = {0, 0, cw, ch};
     AdjustWindowRect(&r, WND_STYLE, FALSE);
-    // The window opens behind the user's windows without taking focus: it shows the game's blank loading frames for a
-    // while, and must not cover what the player works on meanwhile. The game still counts itself in focus until the
-    // first WM_ACTIVATEAPP, so loading goes on, and keyboard input waits for the foreground (input_win.c). Its taskbar
-    // button flashes until it is brought up, and XC3_FULLSCREEN waits for that first activation.
-    // XC3_BACKGROUND_WINDOW=1 (test runs): no flashing, never fullscreen at start, and F11 keeps the window's place.
+    // The window opens in front with the focus, like any game: started from Steam Big Picture there is only a controller
+    // to reach it with. XC3_FULLSCREEN takes effect at the first activation, so a window that Windows keeps behind does
+    // not cover the screen. The game counts itself in focus until the first WM_ACTIVATEAPP, so loading goes on.
+    // XC3_BACKGROUND_WINDOW=1 (test runs): the window opens behind the user's windows without taking focus or flashing,
+    // is never fullscreen at start, and F11 keeps its place.
     int background = g_background = cfg_get("XC3_BACKGROUND_WINDOW") && atoi(cfg_get("XC3_BACKGROUND_WINDOW"));
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"XC3 Recomp", WND_STYLE, CW_USEDEFAULT, CW_USEDEFAULT,
                              r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
@@ -260,11 +300,13 @@ static void window_main(void *arg) {
         rt_log("gfx: CreateWindowEx failed (%lu)", GetLastError());
         g_wnd_failed = 1;
     } else {
-        SetWindowPos(g_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(g_hwnd, background ? HWND_BOTTOM : HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (!background) {
-            FLASHWINFO fw = {.cbSize = sizeof fw, .hwnd = g_hwnd, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG};
-            FlashWindowEx(&fw);
             g_fs_pending = cfg_fullscreen();
+            g_front_tries = FRONT_TRIES;
+            SetTimer(g_hwnd, FRONT_TIMER, FRONT_MS, NULL);
+            PostMessageW(g_hwnd, WM_TIMER, FRONT_TIMER, 0);   // the first try at once
         }
         note_applied();
         refresh_rate_update(g_hwnd, 1);
